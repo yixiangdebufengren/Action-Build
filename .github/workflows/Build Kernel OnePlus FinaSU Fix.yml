@@ -397,6 +397,7 @@ jobs:
         run: df -h
 
       - name: Create and Enable 3G Swap
+        if: ${{ github.event.inputs.SPACE_NOCLEAN == 'true' }}
         run: |
           sudo swapoff -a
           sudo fallocate -l 3G /swapfile
@@ -912,6 +913,24 @@ jobs:
           fi
           source $REJ_CHECKER
           check_rejects .
+
+      - name: Fix FinaSU path_hide SUSFS Compat
+        if: ${{ github.event.inputs.SUSFS_META != '-1' }}
+        run: |
+          SUSFS_C="$GITHUB_WORKSPACE/kernel_workspace/kernel_platform/common/fs/susfs.c"
+          PATH_HIDE="$KSU_DIR/kernel/feature/path_hide.c"
+          if [ -f "$SUSFS_C" ] && [ -f "$PATH_HIDE" ]; then
+            if grep -q 'susfs_is_fuse_dirent_sus_path' "$PATH_HIDE" && ! grep -q 'susfs_is_fuse_dirent_sus_path' "$SUSFS_C"; then
+              echo "⚠️ susfs.c 缺少 susfs_is_fuse_dirent_sus_path，修补 path_hide.c 使用 stub 返回 false"
+              sed -i 's|^extern bool susfs_is_fuse_dirent_sus_path(struct super_block \*sb, u64 ino);|static inline bool susfs_is_fuse_dirent_sus_path(struct super_block *sb, u64 ino) { (void)sb; (void)ino; return false; }|' "$PATH_HIDE"
+            fi
+            if grep -qE 'bool[[:space:]]+susfs_is_inode_sus_path[[:space:]]*\([[:space:]]*struct[[:space:]]+inode[[:space:]]*\*' "$SUSFS_C"; then
+              echo "⚠️ susfs.c 中 susfs_is_inode_sus_path 为单参数签名，修补 path_hide.c 对齐 ABI"
+              sed -i 's|extern bool susfs_is_inode_sus_path(struct mnt_idmap \*idmap, struct inode \*inode);|extern bool susfs_is_inode_sus_path(struct inode *inode);|' "$PATH_HIDE"
+              sed -i 's|susfs_is_inode_sus_path(file_mnt_idmap(dir), inode)|susfs_is_inode_sus_path(inode)|' "$PATH_HIDE"
+            fi
+            grep -n "susfs_is_" "$PATH_HIDE" || true
+          fi
 
       # OGKI转换GKI，无需修改 dtbo 开机
       - name: Apply Convert HMBIRD_OGKI to HMBIRD_GKI
